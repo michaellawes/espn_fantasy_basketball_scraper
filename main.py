@@ -1,4 +1,5 @@
 import os
+from dotenv import load_dotenv
 import random
 import json
 from supabase import create_client, Client
@@ -8,10 +9,11 @@ from dateutil.relativedelta import relativedelta, MO
 from datetime import datetime, date, timedelta
 from pytz import timezone
 
-url = "https://vecwfeahuxfawlcwqmem.supabase.co"
-key = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InZlY3dmZWFodXhmYXdsY3dxbWVtIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjI4NzI0NzIsImV4cCI6MjA3ODQ0ODQ3Mn0.xiUbCC-ADbX6Ul_tkLIAH8fwWLhhz_F3v1TKheMYELk"
+load_dotenv()
+url = os.getenv("SUPABASE_URL")
+key = os.getenv("SUPABASE_API_KEY")
 supabase: Client = create_client(url, key)
-response = supabase.auth.sign_in_with_password({ "email": "mjalawes@gmail.com", "password": "supabaseauthbetting" })
+response = supabase.auth.sign_in_with_password({ "email": os.getenv("SUPABASE_AUTH_EMAIL"), "password": os.getenv("SUPABASE_AUTH_PASSWORD") })
 
 if response:
     supabase.auth.set_session(response.session.access_token, response.session.refresh_token)
@@ -660,8 +662,8 @@ def backfill_matchup(matchup_id: int):
         print(home)
 
 def main():
-    league_id = 889646124
-    league = League(league_id=league_id,year=2026, swid="12450025-6983-4E0D-9B66-05E3E9F83FB4", espn_s2="AECrRX0Ay5vDS8Lo8gyDBIRvZggKO8q0Np8wpO7oxR%2BjG2jShLsCtA8qoLo3OWALzBmhiLlvurVLsvhtmmEwFgQuw6hTHfvhub9cZQD3Ix9A0h6PK4s88YZOOdkx%2B5f2aM91iAACtKbsBH06SOeYatURoKbb2ym%2B7cZ8nbo0RacxvNco753CyPlkdMsA5EnWBcJ6t47ByRBoTqqYIVeDIZCbcppO8OKMhkJSqUYxm%2B9M7sBK8rCzXjvmqnXXDO8A5ct4FIjzq2IThpaFNH3kICJbU0wmJqBoMHIaMxAnQQ2mvg%3D%3D")
+    league_id = int(os.getenv("ESPN_LEAGUE_ID"))
+    league = League(league_id=league_id,year=2026, swid=os.getenv("ESPN_SWID"), espn_s2=os.getenv("ESPN_S2_TOKEN"))
     ### CONSTANTS ###
     fantasy_week = league.currentMatchupPeriod
     day = get_days_since_monday()
@@ -687,7 +689,7 @@ def main():
     # prop_slate_data, team_data, players_data = generate_opening_slate_sql(league, league_id)
 
     # Fetch and Generate Daily SQL Slate Data
-    prop_slate_data, team_data, players_data = generate_daily_slate_sql(league, league_id, False)
+    # prop_slate_data, team_data, players_data = generate_daily_slate_sql(league, league_id, False)
 
     # Fetch and Generate Prop Data
     # prop_data = get_completed_matchup_data(league, 4)

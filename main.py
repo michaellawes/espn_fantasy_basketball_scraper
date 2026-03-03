@@ -21,8 +21,8 @@ if response:
 
 # Constants
 bet_type = ['SPREAD BETTING', 'TOTAL POINTS', 'MONEYLINE', 'TEAM SCORE', 'PLAYER SCORE']
-status_type = ['ACTIVE', 'DAY_TO_DAY', 'OUT']
-status_multiplier = {'ACTIVE': 1, 'DAY_TO_DAY': 0.85, 'OUT': 0, 'OVERPERFORM': 1.25, 'UNDERPERFORM': 0.85}
+status_type = ['ACTIVE', 'DAY_TO_DAY', 'OUT', 'SUSPENSION']
+status_multiplier = {'ACTIVE': 1, 'DAY_TO_DAY': 0.85, 'OUT': 0, 'SUSPENSION': 0}
 tz = pytz.timezone('UTC')
 statline_multiplier = {'PTS': 1, 'BLK': 3, 'STL': 3, 'AST': 2, 'OREB': 1.75, 'DREB': 1.25, 'FF': -2, 'PF': -.4, 'TF': -1, 'TO': -1.5, 'FGM': 2, 'FGA': -.5, 'FTM': 1.5, '3PM': 2, 'FGMI': -.2, 'FTA': -1, '3PMI': -.2}
 
@@ -129,17 +129,7 @@ def get_player_prop_line(live_total: float, average: float, proj_avg: float, day
     over_odds = -115 + random.randint(0, 10)
     under_odds = -115 + random.randint(0, 10)
     if status == status_type[0]:
-        if proj_avg > average:
-            status = "UNDERPERFORM"
-        elif proj_avg > 0 and (proj_avg * 1.75) < average :
-            status = "OVERPERFORM"
         new_line = live_total + ((average * status_multiplier[status]) * days_left) + random.randint(-5, 5)
-        if status == "UNDERPERFORM":
-            under_odds += 215 + random.randint(0, 14)
-            over_odds -= 25 + random.randint(0, 25)
-        elif status == "OVERPERFORM":
-            under_odds -= 25 + random.randint(0, 50)
-            over_odds += 215 + random.randint(0, 14)
     elif status == status_type[1]:
         new_line = live_total + ((average * status_multiplier[status]) * days_left) + random.randint(-3, 7)
         under_odds -= (50 * days_left) + random.randint(0, 25)
@@ -175,7 +165,7 @@ def make_prop(t: str, i: int):
     return t + "/" + bet_type[i]
 
 def get_team_metadata(team, league_id: int, live_score: float):
-    return { 'name': team.team_name, 'league_id': league_id, 'live_score': live_score, 'profile_url': team.logo_url, 'wins': team.wins, 'losses': team.losses}
+    return { 'name': team.team_name, 'team_id': team.team_id, 'league_id': league_id, 'live_score': live_score, 'profile_url': team.logo_url, 'wins': team.wins, 'losses': team.losses}
 
 def upload_teams(league: League, league_id: int):
     current_week = league.currentMatchupPeriod
@@ -184,11 +174,12 @@ def upload_teams(league: League, league_id: int):
     for matchup in current_matchups:
         home_team = matchup.home_team
         away_team = matchup.away_team
-        team_data.append(get_team_metadata(away_team, league_id, matchup.away_final_score))
-        team_data.append(get_team_metadata(home_team, league_id, matchup.home_final_score))
+        home_team_data = get_team_metadata(away_team, league_id, matchup.away_final_score)
+        away_team_data = get_team_metadata(home_team, league_id, matchup.home_final_score)
+        team_data.append(home_team_data)
+        team_data.append(away_team_data)
     try:
-        response = (supabase.table('fb_fantasy_teams').insert(team_data).execute())
-        return response
+        upsert_data(team_data, 'fb_fantasy_teams')
     except Exception as exception:
         return exception
 
@@ -199,9 +190,12 @@ def generate_opening_slate_sql(league: League, league_id: int):
     prop_slate_data = []
     players_data = []
     players_last_game_data = []
+    print(current_matchups)
     for matchup in current_matchups:
         home_team = matchup.home_team
         away_team = matchup.away_team
+        if away_team == 0 or home_team == 0:
+            continue
         team_data.append(get_team_metadata(away_team, league_id, 0))
         team_data.append(get_team_metadata(home_team, league_id, 0))
         h_name = home_team.team_name
@@ -212,6 +206,11 @@ def generate_opening_slate_sql(league: League, league_id: int):
                                                                                               projected_remaining_points)
         away_historical_total_points, home_historical_total_points = generate_total_points_prop(away_team.points_for, home_team.points_for,
                                                                           current_week)
+        print(f"{a_name} vs. {h_name}")
+        print(f"{away_projected_total_points} - {home_projected_total_points}")
+        print(f"{away_historical_total_points} - {home_historical_total_points}")
+        print()
+
         total_historical_points = away_historical_total_points + home_historical_total_points
         total_projected_points = away_projected_total_points + home_projected_total_points
         total_home_points = int((home_historical_total_points + home_projected_total_points) / 2)
@@ -261,16 +260,7 @@ def generate_opening_slate_sql(league: League, league_id: int):
             prop_slate_data.append({'prop_id': make_prop(player.name, 4), 'matchup_id': current_week,
                                     'main_prop_id': a_name,
                                     'point_value': prop_line['text'], 'main_prop_odds': prop_line['over_odds'], 'sub_prop_odds': prop_line['under_odds'], 'live_value': 0})
-    chance_of_special_players = random.randint(1, 10000)
-    number_of_special_players = 0
-    if chance_of_special_players > 9500:
-        number_of_special_players = 4
-    elif chance_of_special_players > 8500:
-        number_of_special_players = 3
-    elif chance_of_special_players > 7000:
-        number_of_special_players = 2
-    elif chance_of_special_players > 4000:
-        number_of_special_players = 1
+    number_of_special_players = 4
     while number_of_special_players > 0:
         index = random.randint(0, len(players_data) - 1)
         if players_data[index]['status'] != "OUT" and players_data[index]['games_left'] > 0 and not players_data[index]['has_special_prop_today']:
@@ -291,6 +281,8 @@ def generate_daily_slate_sql(league: League, league_id: int, update_player_live_
     for matchup in current_matchups:
         home_team = matchup.home_team
         away_team = matchup.away_team
+        if away_team == 0 or home_team == 0:
+            continue
         h_score = matchup.home_final_score
         a_score = matchup.away_final_score
         team_data.append(get_team_metadata(away_team, league_id, a_score))
@@ -342,58 +334,66 @@ def generate_daily_slate_sql(league: League, league_id: int, update_player_live_
         prop_slate_data.append({'prop_id': make_prop(h_name, 3), 'matchup_id': current_week,
                                 'main_prop_id': h_name,
                                 'point_value': int(home_projected_total_points) + .5, 'main_prop_odds': home_total_points_over_odds, 'sub_prop_odds': home_total_points_under_odds, 'live_value': h_score})
-        if update_player_live_total:
-            for player in home_team.roster:
-                games_playing = get_schedule(player.schedule, player.injured, date.today(), False)
-                games_left = len(games_playing)
-                players_last_game_data.append({'name': player.name, 'last_game': str(games_playing[-1]) if len(
-                    games_playing) > 0 else str(date.today())})
-                points_yesterday = get_total_fpts(player.stats)
+
+        for player in home_team.roster:
+            games_playing = get_schedule(player.schedule, player.injured, date.today(), False)
+            games_left = len(games_playing)
+            players_last_game_data.append({'name': player.name, 'last_game': str(games_playing[-1]) if len(
+                games_playing) > 0 else str(date.today())})
+            points_yesterday = get_total_fpts(player.stats)
+            if update_player_live_total:
                 total_points = round(points_yesterday + previous_player_live_score[player.name], 2) if player.name in previous_player_live_score else 0
-                players_data.append({'name': player.name, 'team': player.proTeam, 'pos': player.position,
-                                     'status': player.injuryStatus, 'fantasy_team_name': h_name,
-                                     'avg': player.avg_points, 'games_left': games_left, 'has_special_prop_today': False})
-                prop_line = get_player_prop_line(total_points, player.avg_points, player.projected_avg_points,
-                                                 games_left,
-                                                 player.injuryStatus)
-                prop_slate_data.append({'prop_id': make_prop(player.name, 4), 'matchup_id': current_week,
-                                        'main_prop_id': h_name,
-                                        'point_value': prop_line['text'], 'main_prop_odds': prop_line['over_odds'],
-                                        'sub_prop_odds': prop_line['under_odds'], 'live_value': total_points})
-            for player in away_team.roster:
-                games_playing = get_schedule(player.schedule, player.injured, date.today(), False)
-                games_left = len(games_playing)
-                players_last_game_data.append({'name': player.name, 'last_game': str(games_playing[-1]) if len(
-                    games_playing) > 0 else str(date.today())})
-                points_yesterday = get_total_fpts(player.stats)
-                total_points = round(points_yesterday + previous_player_live_score[player.name], 2) if player.name in previous_player_live_score else 0
-                players_data.append({'name': player.name, 'team': player.proTeam, 'pos': player.position,
-                                     'status': player.injuryStatus, 'fantasy_team_name': a_name,
-                                     'avg': player.avg_points, 'games_left': games_left, 'has_special_prop_today': False})
-                prop_line = get_player_prop_line(total_points, player.avg_points, player.projected_avg_points,
-                                                 games_left, player.injuryStatus)
-                prop_slate_data.append({'prop_id': make_prop(player.name, 4), 'matchup_id': current_week,
-                                        'main_prop_id': a_name,
-                                        'point_value': prop_line['text'], 'main_prop_odds': prop_line['over_odds'],
-                                        'sub_prop_odds': prop_line['under_odds'], 'live_value': total_points})
+            else:
+                total_points = round(previous_player_live_score[player.name], 2) if player.name in previous_player_live_score else 0
+            players_data.append({'name': player.name, 'team': player.proTeam, 'pos': player.position,
+                                 'status': player.injuryStatus, 'fantasy_team_name': h_name,
+                                 'avg': player.avg_points, 'games_left': games_left, 'has_special_prop_today': False})
+            prop_line = get_player_prop_line(total_points, player.avg_points, player.projected_avg_points,
+                                             games_left,
+                                             player.injuryStatus)
+            prop_slate_data.append({'prop_id': make_prop(player.name, 4), 'matchup_id': current_week,
+                                    'main_prop_id': h_name,
+                                    'point_value': prop_line['text'], 'main_prop_odds': prop_line['over_odds'],
+                                    'sub_prop_odds': prop_line['under_odds'], 'live_value': total_points})
+        for player in away_team.roster:
+            games_playing = get_schedule(player.schedule, player.injured, date.today(), False)
+            games_left = len(games_playing)
+            players_last_game_data.append({'name': player.name, 'last_game': str(games_playing[-1]) if len(
+                games_playing) > 0 else str(date.today())})
+            points_yesterday = get_total_fpts(player.stats)
+            if update_player_live_total:
+                total_points = round(points_yesterday + previous_player_live_score[player.name],
+                                     2) if player.name in previous_player_live_score else 0
+            else:
+                total_points = round(previous_player_live_score[player.name],
+                                     2) if player.name in previous_player_live_score else 0
+            players_data.append({'name': player.name, 'team': player.proTeam, 'pos': player.position,
+                                 'status': player.injuryStatus, 'fantasy_team_name': a_name,
+                                 'avg': player.avg_points, 'games_left': games_left, 'has_special_prop_today': False})
+            prop_line = get_player_prop_line(total_points, player.avg_points, player.projected_avg_points,
+                                             games_left, player.injuryStatus)
+            prop_slate_data.append({'prop_id': make_prop(player.name, 4), 'matchup_id': current_week,
+                                    'main_prop_id': a_name,
+                                    'point_value': prop_line['text'], 'main_prop_odds': prop_line['over_odds'],
+                                    'sub_prop_odds': prop_line['under_odds'], 'live_value': total_points})
     chance_of_special_players = random.randint(1, 10000)
-    number_of_special_players = 0
-    if chance_of_special_players > 9500:
+    if chance_of_special_players > 9000:
         number_of_special_players = 4
-    elif chance_of_special_players > 8500:
+    elif chance_of_special_players > 6000:
         number_of_special_players = 3
-    elif chance_of_special_players > 7000:
+    else:
         number_of_special_players = 2
-    elif chance_of_special_players > 4000:
-        number_of_special_players = 1
-    while number_of_special_players > 0:
-        index = random.randint(0, len(players_data) - 1)
-        if players_data[index]['status'] != "OUT" and players_data[index]['games_left'] > 0 and not players_data[index][
-            'has_special_prop_today']:
-            players_data[index]['has_special_prop_today'] = True
-        else:
-            number_of_special_players += 1
-        number_of_special_players -= 1
+    print(f"Num of special players {number_of_special_players}")
+    #if len(players_data) > 0:
+    #    while number_of_special_players > 0:
+    #        index = random.randint(0, len(players_data) - 1)
+    #        if players_data[index]['status'] != "OUT" and players_data[index]['games_left'] > 0 and not players_data[index][
+    #            'has_special_prop_today']:
+    ##            players_data[index]['has_special_prop_today'] = True
+    #            print(f"{players_data[index]['name']} has special prop today.")
+    #        else:
+    #            number_of_special_players += 1
+    #        number_of_special_players -= 1
     return [prop_slate_data, team_data, players_data, players_last_game_data]
 
 def get_days_since_monday():
@@ -455,6 +455,8 @@ def daily_spread(home_score: float, away_score: float, projected_team_remaining_
 def get_historical_total_points(home_score: int, away_score: int, home, away, matchup_week: int):
     home_average_week_total = get_weekly_average(home_score, home.points_for, matchup_week - 1)
     away_average_week_total = get_weekly_average(away_score, away.points_for, matchup_week - 1)
+    print(f"{home.team_name}: {home_average_week_total} pts/week")
+    print(f"{away.team_name}: {away_average_week_total} pts/week")
     days_passed = get_days_since_monday()
     days_left = 7 - days_passed
     home_historical_daily_average = round(home_average_week_total / 7, 2)
@@ -557,6 +559,8 @@ def get_completed_matchup_data(league: League, last_week: int, update_points: bo
     for previous_matchup in previous_matchups:
         home_team = previous_matchup.home_team
         away_team = previous_matchup.away_team
+        if away_team == 0 or home_team == 0:
+            continue
         h_score = previous_matchup.home_final_score
         a_score = previous_matchup.away_final_score
         winner = previous_matchup.winner
@@ -589,19 +593,19 @@ def get_completed_matchup_data(league: League, last_week: int, update_points: bo
 def upload_completed_matchup_data(league: League, league_id: int, swid, espn_s2):
     new_week = league.currentMatchupPeriod
     last_week = new_week - 1
-    #previous_matchup_response = (supabase.table('matchup').update({'is_done': True}).eq('id', last_week).execute())
-    #print(previous_matchup_response)
-    #complete_slate = get_completed_matchup_data(league, last_week, True)
-    #completed_slate_response = (supabase.table('fb_props').upsert(complete_slate).execute())
-    #print(completed_slate_response)
-    #new_matchup_response = (supabase.table('matchup').insert({'id': new_week, 'is_done': False}).execute())
-    #print(new_matchup_response)
-    #prop_data, team_data, players_data, players_last_game_data = generate_opening_slate_sql(league, league_id)
-    #upload_data(prop_data, "fb_props")
-    #upsert_data(team_data, "fb_fantasy_teams")
-    #upsert_data(players_data, "fb_players")
-    #upsert_data(players_last_game_data, "fb_player_last_game")
-    #get_strength_of_schedule(league_id, swid, espn_s2)
+    previous_matchup_response = (supabase.table('matchup').update({'is_done': True}).eq('id', last_week).execute())
+    print(previous_matchup_response)
+    complete_slate = get_completed_matchup_data(league, last_week, True)
+    completed_slate_response = (supabase.table('fb_props').upsert(complete_slate).execute())
+    print(completed_slate_response)
+    new_matchup_response = (supabase.table('matchup').insert({'id': new_week, 'is_done': False}).execute())
+    print(new_matchup_response)
+    prop_data, team_data, players_data, players_last_game_data = generate_opening_slate_sql(league, league_id)
+    upload_data(prop_data, "fb_props")
+    upsert_data(team_data, "fb_fantasy_teams")
+    upsert_data(players_data, "fb_players")
+    upsert_data(players_last_game_data, "fb_player_last_game")
+    get_strength_of_schedule(league_id, swid, espn_s2)
 
 def is_within_dates(previous: date, upcoming: date, current: date):
     return previous <= current < upcoming
@@ -629,18 +633,8 @@ def process_roster(roster: list, start_date: date) -> list:
         players.append({'name': name, 'status': status, 'avg_points': avg, 'projected_avg': projected_avg, 'schedule': schedule_for_week})
     return players
 
-def get_multiplier(status: str, avg_points: float, projected_avg: float):
-    if status == 'ACTIVE':
-        if projected_avg > 0 and avg_points > projected_avg:
-            return 'OVERPERFORM'
-        elif projected_avg > 0 and int(abs(projected_avg - avg_points)) < 3:
-            return status
-        elif projected_avg > 0 and projected_avg > avg_points:
-            return 'UNDERPERFORM'
-    return status
-
 def get_player_matchup_data(player: dict):
-    avg = round(status_multiplier[get_multiplier(player['status'], player['avg_points'], player['projected_avg'])] * player['avg_points'], 2)
+    avg = round(player['avg_points'], 2)
     days_playing = [i.strftime("%Y-%m-%d") for i in get_remaining_schedule(player['schedule'], date.today())]
     return dict.fromkeys(days_playing, avg)
 
@@ -887,8 +881,6 @@ def get_power_rankings(teams: list):
         power_ranking[k] = power_ranking[k] + (size - ranked_by_score_ids.index(k))
     for k, v in ranked_by_score:
         team = team_id_to_metadata[k]
-        print(f"#{team['power_ranking']} {team['team_name']} -> {power_ranking[k]}")
-    print()
     return power_ranking
 
 def create_sos_with_historical_context(teams: list, current_power_ranking: dict, historical_power_ranking: dict):
@@ -950,7 +942,12 @@ def get_strength_of_schedule(league_id, swid, espn_s2):
         team_id_to_metadata[k] = team
         print(f"#{team['power_ranking']} {team['team_name']} -> {sos[k]}")
     return team_id_to_metadata
-
+def upload_daily_lines(league: League, league_id: int):
+    prop_slate_data, team_data, players_data, players_last_game_data = generate_daily_slate_sql(league, league_id, True)
+    upsert_data(prop_slate_data, "fb_props")
+    upsert_data(team_data, "fb_fantasy_teams")
+    upsert_data(players_data, "fb_players")
+    upsert_data(players_last_game_data, 'fb_player_last_game')
 
 def main():
     league_id = int(os.getenv("ESPN_LEAGUE_ID"))
@@ -1001,16 +998,16 @@ def main():
     #generate_test_slate_data(fantasy_week_folder, "opening_sql_slate.json", prop_slate_data)
 
     # Output Daily SQL Slate Test Data
-    # print(f"generating {fantasy_week_folder}day_{day}_sql_slate")
-    # generate_test_slate_data(fantasy_week_folder, f"day_{day}_sql_slate.json", prop_slate_data)
+    #print(f"generating {fantasy_week_folder}day_{day}_sql_slate")
+    #generate_test_slate_data(fantasy_week_folder, f"day_{day}_sql_slate.json", prop_slate_data)
 
     # Output Team SQL Test Data
     # print(f"generating {fantasy_week_folder}team_data")
     # generate_test_slate_data(fantasy_week_folder, "team_data.json", team_data)
 
     # Output Players SQL Test Data
-    # print(f"generating {fantasy_week_folder}day_{day}_players_data")
-    # generate_test_slate_data(fantasy_week_folder, f"day_{day}_players_data.json", players_data)
+    #print(f"generating {fantasy_week_folder}day_{day}_players_data")
+    #generate_test_slate_data(fantasy_week_folder, f"day_{day}_players_data.json", players_data)
 
     ### PRODUCTION ###
 
@@ -1018,7 +1015,7 @@ def main():
     # print(league.currentMatchupPeriod)
 
     # Fetch and Generate Opening SQL Slate Data
-    prop_slate_data, team_data, players_data, players_last_game_data = generate_opening_slate_sql(league, league_id)
+    #prop_slate_data, team_data, players_data, players_last_game_data = generate_opening_slate_sql(league, league_id)
     #print(f"generating {fantasy_week_folder}opening_sql_slate")
     #generate_test_slate_data(fantasy_week_folder, "opening_sql_slate.json", prop_slate_data)
     #upsert_data(players_last_game_data, 'fb_player_last_game')
@@ -1027,11 +1024,7 @@ def main():
     #upsert_data(players_data, "fb_players")
 
     # Upload SQL daily lines
-    prop_slate_data, team_data, players_data, players_last_game_data = generate_daily_slate_sql(league, league_id, True)
-    #upsert_data(prop_slate_data, "fb_props")
-    #upsert_data(team_data, "fb_fantasy_teams")
-    #upsert_data(players_data, "fb_players")
-    #upsert_data(players_last_game_data, 'fb_player_last_game')
+    upload_daily_lines(league, league_id)
 
     # Upload SQL completed lines
     # upload_completed_matchup_data(league, league_id, swid, espn_s2)
